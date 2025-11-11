@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>NHCE Library</title>
+<style>
+  :root{
+    --bg:#f5f8fc;
+    --card:#ffffff;
+    --accent:#2563eb;
+    --accent2:#60a5fa;
+    --muted:#64748b;
+    --radius:12px;
+    --shadow:0 6px 18px rgba(0,0,0,0.08);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial;background:var(--bg);color:#0f172a;}
+  header{background:linear-gradient(90deg,var(--accent),var(--accent2));color:white;text-align:center;padding:28px 20px;border-bottom-left-radius:20px;border-bottom-right-radius:20px;box-shadow:0 8px 20px rgba(0,0,0,0.12);}
+  header h1{margin:0;font-size:24px;letter-spacing:0.3px}
+  .wrap{max-width:1000px;margin:20px auto;padding:0 16px;}
+  .toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:20px;gap:12px}
+  button{background:var(--accent);color:white;border:none;padding:10px 14px;border-radius:8px;cursor:pointer;font-weight:600;box-shadow:0 4px 14px rgba(37,99,235,0.15);transition:.2s}
+  button:hover{opacity:.9;transform:translateY(-1px)}
+  button.ghost{background:transparent;color:var(--accent);border:1px solid rgba(37,99,235,0.2);box-shadow:none}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+  .card{background:var(--card);border-radius:var(--radius);padding:16px;box-shadow:var(--shadow);transition:transform .18s ease,box-shadow .18s ease;cursor:pointer;display:flex;flex-direction:column;gap:10px}
+  .card:hover{transform:translateY(-5px);box-shadow:0 10px 26px rgba(0,0,0,0.1);}
+  .card h3{margin:0;font-size:16px}
+  .meta{font-size:13px;color:var(--muted)}
+  .meta a{color:var(--accent);text-decoration:none;display:inline-block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+  .actions{display:flex;gap:8px;margin-top:auto}
+  footer{text-align:center;color:var(--muted);font-size:13px;margin-top:30px;padding-bottom:20px}
+  .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;z-index:999}
+  .modal{background:white;padding:18px;border-radius:12px;max-width:420px;width:90%;box-shadow:0 10px 40px rgba(0,0,0,0.3)}
+  .form-row{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+  input[type="text"],input[type="password"],textarea{padding:8px;border-radius:8px;border:1px solid #e0e6ef;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Welcome to NHCE Library!</h1>
+  <p style="opacity:0.9;font-size:14px;">Organize your subjects & share access to Google Drive folders.</p>
+</header>
+
+<div class="wrap">
+  <div class="toolbar">
+    <div>
+      <span style="color:var(--muted)">Logged in as:</span>
+      <strong id="userRole">--</strong>
+    </div>
+    <div>
+      <button id="addBtn" style="display:none">+ Add Folder</button>
+      <button id="generateBtn" class="ghost" style="display:none">Generate shareable URL</button>
+      <button id="exportBtn" class="ghost" style="display:none">Export JSON</button>
+      <button id="importBtn" class="ghost" style="display:none">Import JSON</button>
+      <button id="logoutBtn" class="ghost" style="display:none">Logout</button>
+    </div>
+  </div>
+
+  <div id="foldersArea" class="grid"></div>
+  <footer>NHCE Library · Data saved locally · Shareable URL works anywhere</footer>
+</div>
+
+<div id="modalRoot" style="display:none"></div>
+
+<script>
+const STORAGE_KEY='nhce_library_final';
+const PASS_KEY='nhce_library_pass_final';
+let state={folders:[]};
+let role=null;let unlocked=false;
+
+function b64EncodeUnicode(str){return btoa(unescape(encodeURIComponent(str))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
+function b64DecodeUnicode(str){str=str.replace(/-/g,'+').replace(/_/g,'/');while(str.length%4)str+='=';return decodeURIComponent(escape(atob(str)));}
+
+function loadFromHashOrStorage(){
+  if(location.hash.startsWith('#data=')){
+    try{state=JSON.parse(b64DecodeUnicode(location.hash.slice(6)));localStorage.setItem(STORAGE_KEY,JSON.stringify(state));return;}catch(e){console.warn('Invalid hash');}
+  }
+  const s=localStorage.getItem(STORAGE_KEY);if(s)try{state=JSON.parse(s);}catch(e){}
+}
+function saveToStorage(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state));}
+
+const foldersArea=document.getElementById('foldersArea');
+const addBtn=document.getElementById('addBtn'),generateBtn=document.getElementById('generateBtn'),
+exportBtn=document.getElementById('exportBtn'),importBtn=document.getElementById('importBtn'),logoutBtn=document.getElementById('logoutBtn'),userRoleEl=document.getElementById('userRole');
+
+function getLinkLabel(link){try{const u=new URL(link);const h=u.hostname.replace('www.','');const p=u.pathname.split('/').pop();return h+'/'+(p.length>10?'...'+p.slice(-8):p);}catch(e){return link.length>40?link.slice(0,30)+'...'+link.slice(-8):link;}}
+
+function renderFolders(){
+  foldersArea.innerHTML='';
+  if(state.folders.length===0){foldersArea.innerHTML='<div style="color:var(--muted)">No subjects yet. Librarian can add folders.</div>';return;}
+  state.folders.forEach(f=>{
+    const card=document.createElement('div');card.className='card';
+    const h=document.createElement('h3');h.textContent=f.name||'(no name)';
+    const meta=document.createElement('div');meta.className='meta';
+    if(f.link){
+      const a=document.createElement('a');
+      a.href=f.link;a.target='_blank';a.rel='noopener noreferrer';
+      a.textContent=getLinkLabel(f.link);a.title=f.link;
+      // prevent card click from blocking link
+      a.addEventListener('click',e=>e.stopPropagation());
+      meta.appendChild(a);
+    }else meta.textContent='No link attached';
+
+    const actions=document.createElement('div');actions.className='actions';
+    const openBtn=document.createElement('button');openBtn.textContent='Open';
+    openBtn.onclick=()=>{if(!f.link)return alert('No link');window.open(f.link,'_blank','noopener');};
+    actions.appendChild(openBtn);
+    if(unlocked){
+      const eBtn=document.createElement('button');eBtn.className='ghost';eBtn.textContent='Edit';
+      eBtn.onclick=()=>showEditModal(f.id);
+      const dBtn=document.createElement('button');dBtn.className='ghost';dBtn.textContent='Delete';
+      dBtn.onclick=()=>{if(confirm('Delete this folder?')){state.folders=state.folders.filter(x=>x.id!==f.id);saveToStorage();renderFolders();}};
+      actions.append(eBtn,dBtn);
+    }
+    card.addEventListener('click',()=>{if(f.link)window.open(f.link,'_blank','noopener');});
+    card.append(h,meta,actions);
+    foldersArea.append(card);
+  });
+}
+
+function showModal(html){const root=document.getElementById('modalRoot');root.style.display='block';root.innerHTML=`<div class="modal-backdrop"><div class="modal">${html}</div></div>`;root.querySelector('.modal-backdrop').addEventListener('click',e=>{if(e.target===e.currentTarget)closeModal();});}
+function closeModal(){const root=document.getElementById('modalRoot');root.style.display='none';root.innerHTML='';}
+
+function showAddModal(){
+  showModal(`<h2>Add Folder</h2>
+  <div class="form-row"><label>Subject name</label><input id="name"></div>
+  <div class="form-row"><label>Google Drive link</label><input id="link" placeholder="https://drive.google.com/drive/folders/..."></div>
+  <div style="text-align:right"><button id="save">Save</button></div>`);
+  document.getElementById('save').onclick=()=>{const n=document.getElementById('name').value.trim();const l=document.getElementById('link').value.trim();if(!n)return alert('Enter name');state.folders.push({id:Date.now(),name:n,link:l});saveToStorage();closeModal();renderFolders();};
+}
+function showEditModal(id){
+  const f=state.folders.find(x=>x.id===id);
+  showModal(`<h2>Edit Folder</h2>
+  <div class="form-row"><label>Subject name</label><input id="name" value="${f.name}"></div>
+  <div class="form-row"><label>Link</label><input id="link" value="${f.link}"></div>
+  <div style="text-align:right"><button id="save">Save</button></div>`);
+  document.getElementById('save').onclick=()=>{f.name=document.getElementById('name').value.trim();f.link=document.getElementById('link').value.trim();saveToStorage();closeModal();renderFolders();};
+}
+
+async function askPasscode(){
+  const stored=localStorage.getItem(PASS_KEY);
+  if(!stored){
+    showModal(`<h2>Create Librarian Passcode</h2>
+    <div class="form-row"><input id="p1" type="password" placeholder="New passcode"></div>
+    <div class="form-row"><input id="p2" type="password" placeholder="Confirm passcode"></div>
+    <div style="text-align:right"><button id="set">Save</button></div>`);
+    document.getElementById('set').onclick=async()=>{const p1=document.getElementById('p1').value,p2=document.getElementById('p2').value;if(p1!==p2)return alert('Not matching');const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p1));const a=Array.from(new Uint8Array(h)).map(b=>b.toString(16).padStart(2,'0')).join('');localStorage.setItem(PASS_KEY,a);role='librarian';unlocked=true;closeModal();updateUI();};
+  }else{
+    showModal(`<h2>Enter Passcode</h2><div class="form-row"><input id="p" type="password"></div><div style="text-align:right"><button id="ok">Login</button></div>`);
+    document.getElementById('ok').onclick=async()=>{const p=document.getElementById('p').value;const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(p));const a=Array.from(new Uint8Array(h)).map(b=>b.toString(16).padStart(2,'0')).join('');if(a===localStorage.getItem(PASS_KEY)){role='librarian';unlocked=true;closeModal();updateUI();}else alert('Wrong passcode');};
+  }
+}
+
+function askRole(){
+  showModal(`<h2>Are you a student or librarian?</h2>
+  <div style="text-align:right;display:flex;justify-content:flex-end;gap:8px">
+    <button id="student" class="ghost">Student</button>
+    <button id="lib">Librarian</button>
+  </div>`);
+  document.getElementById('student').onclick=()=>{role='student';closeModal();updateUI();};
+  document.getElementById('lib').onclick=()=>{closeModal();askPasscode();};
+}
+
+function updateUI(){
+  userRoleEl.textContent=role||'Visitor';
+  unlocked=(role==='librarian');
+  addBtn.style.display=unlocked?'':'none';
+  generateBtn.style.display=unlocked?'':'none';
+  exportBtn.style.display=unlocked?'':'none';
+  importBtn.style.display=unlocked?'':'none';
+  logoutBtn.style.display=unlocked?'':'none';
+  renderFolders();
+}
+
+generateBtn.onclick=()=>{
+  const url=location.href.split('#')[0]+'#data='+b64EncodeUnicode(JSON.stringify(state));
+  showModal(`<h2>Shareable Link</h2>
+  <div class="form-row"><input type="text" value="${url}" id="share"></div>
+  <p style="font-size:13px;color:var(--muted)">Copy this entire link and share it. Anyone can open it to see your library.</p>
+  <div style="text-align:right"><button onclick="closeModal()">Close</button></div>`);
+  history.replaceState(null,'',url);
+};
+
+exportBtn.onclick=()=>{
+  showModal(`<h2>Export JSON</h2><textarea style="width:100%;height:120px">${JSON.stringify(state,null,2)}</textarea><div style="text-align:right"><button onclick="closeModal()">Close</button></div>`);
+};
+importBtn.onclick=()=>{
+  showModal(`<h2>Import JSON</h2><textarea id="imp" style="width:100%;height:120px"></textarea><div style="text-align:right"><button id="ok">Import</button></div>`);
+  document.getElementById('ok').onclick=()=>{try{state=JSON.parse(document.getElementById('imp').value);saveToStorage();closeModal();renderFolders();}catch(e){alert('Invalid JSON');}};
+};
+logoutBtn.onclick=()=>{role='student';unlocked=false;updateUI();};
+addBtn.onclick=showAddModal;
+
+loadFromHashOrStorage();
+renderFolders();
+setTimeout(askRole,200);
+</script>
+</body>
+</html>
